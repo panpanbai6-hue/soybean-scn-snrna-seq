@@ -1,3 +1,99 @@
+###############################################################################
+## Step 1: Quality control and preprocessing of snRNA-seq libraries
+###############################################################################
+
+rm(list = ls())
+
+library(Seurat)
+library(dplyr)
+library(ggplot2)
+library(DoubletFinder)
+
+###############################################################################
+## 1. Input and output paths
+###############################################################################
+
+matrix_dir <- "matrix_two_v4"
+output_dir <- "1_filter"
+
+dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
+
+samples <- c(
+  "F1_1", "F1_2", "F3_1", "F3_2", "F7_1", "F7_2",
+  "P1_1", "P1_2", "P3_1", "P3_2", "P7_1", "P7_2",
+  "W1_1", "W1_2", "W3_1", "W3_2", "W7_1", "W7_2"
+)
+
+###############################################################################
+## 2. Read 10X matrices and create Seurat objects
+###############################################################################
+
+scn.all <- vector("list", length(samples))
+
+for (i in seq_along(samples)) {
+  counts <- Read10X(data.dir = file.path(matrix_dir, samples[i]))
+
+  scn.all[[i]] <- CreateSeuratObject(
+    counts = counts,
+    min.cells = 5,
+    min.features = 300,
+    project = samples[i]
+  )
+}
+
+###############################################################################
+## 3. Filter nuclei by UMI and gene counts
+###############################################################################
+
+scn.all.filter <- scn.all
+
+## F1, F3, F7, P1, P3, W1 and W3.
+for (i in c(1:10, 13:16)) {
+  scn.all.filter[[i]] <- subset(
+    scn.all[[i]],
+    subset = nCount_RNA < 25000 &
+      nFeature_RNA > 450 &
+      nFeature_RNA < 11000
+  )
+}
+
+## P7 and W7.
+for (i in c(11, 12, 17, 18)) {
+  scn.all.filter[[i]] <- subset(
+    scn.all[[i]],
+    subset = nCount_RNA < 15000 &
+      nFeature_RNA > 450 &
+      nFeature_RNA < 7000
+  )
+}
+
+###############################################################################
+## 4. Detect and remove doublets per library
+###############################################################################
+
+scn.all.filterdouble <- scn.all.filter
+
+for (i in seq_along(samples)) {
+
+  message("Running DoubletFinder: ", samples[i])
+
+  obj <- scn.all.filter[[i]]
+
+  obj <- NormalizeData(obj, verbose = FALSE)
+  obj <- FindVariableFeatures(
+    obj, selection.method = "vst", nfeatures = 2000, verbose = FALSE
+  )
+  obj <- ScaleData(obj, verbose = FALSE)
+  obj <- RunPCA(obj, verbose = FALSE)
+  obj <- FindNeighbors(obj, dims = 1:20, verbose = FALSE)
+  obj <- FindClusters(obj, resolution = 1, verbose = FALSE)
+  obj <- RunUMAP(obj, dims = 1:20, verbose = FALSE)
+
+  sweep.res_list <- paramSweep(obj, PCs = 1:20, sct = FALSE)
+  sweep.stats <- summarizeSweep(sweep.res_list, GT = FALSE)
+
+  ## Suppress the intermediate pK plot.
+  pdf(NULL)
   bcmvn <- find.pK(sweep.stats)
   dev.off()
 
